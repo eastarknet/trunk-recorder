@@ -169,11 +169,123 @@ int main() {
       messages.empty(),
       "CRC-fail CSBK is rejected before decoding");
 
+  // Per-LCN decode telemetry must use the configured LCN table as its
+  // stable identity rather than assuming rxid order equals LCN order.
+  system.add_lcn_freq(1, 451000000);
+  system.add_lcn_freq(2, 452000000);
+  system.add_lcn_freq(3, 453000000);
+
+  // LSN 3 belongs to physical LCN 2, slot 1.
+  system.set_dmr_rest_lsn(3);
+
+  // LCN 1: two successful decoded CSBKs and one CRC-rejected CSBK.
+  system.record_dmr_monitor_message(0, true, true, true);
+  system.record_dmr_monitor_message(0, true, true, true);
+  system.record_dmr_monitor_message(0, false, true, false);
+
+  // LCN 2: one successful non-CSBK DMR message.
+  system.record_dmr_monitor_message(1, true, false, false);
+
+  // Proven Capacity Plus activity belongs specifically to monitor/rxid 1.
   system.mark_dmr_capplus_activity(1);
+
   expect(system.dmr_signaling_monitors[0].last_capplus_activity == 0 &&
              system.dmr_signaling_monitors[1].last_capplus_activity > 0 &&
              system.dmr_signaling_monitors[2].last_capplus_activity == 0,
          "valid Capacity Plus health is attributed only to its monitor");
+
+  const boost::property_tree::ptree telemetry_stats =
+      system.get_stats_current(2.0f);
+
+  const auto telemetry_optional =
+      telemetry_stats.get_child_optional("capplus_monitors");
+
+  expect(
+      static_cast<bool>(telemetry_optional),
+      "multi-frequency stats expose capplus_monitors telemetry");
+
+  if (telemetry_optional) {
+    std::vector<boost::property_tree::ptree> telemetry_rows;
+
+    for (const auto &entry : *telemetry_optional) {
+      telemetry_rows.push_back(entry.second);
+    }
+
+    expect(
+        telemetry_rows.size() == 3,
+        "telemetry exposes exactly one row per signaling monitor");
+
+    if (telemetry_rows.size() == 3) {
+      const auto &lcn1 = telemetry_rows[0];
+      const auto &lcn2 = telemetry_rows[1];
+      const auto &lcn3 = telemetry_rows[2];
+
+      expect(
+          lcn1.get<int>("rxid") == 0 &&
+              lcn1.get<int>("lcn") == 1 &&
+              lcn1.get<long long>("frequency") == 451000000,
+          "LCN 1 telemetry retains rxid and configured frequency identity");
+
+      expect(
+          lcn1.get<double>("decoderate") == 1.0 &&
+              lcn1.get<unsigned long>("message_count") == 2,
+          "LCN 1 raw rate counts successful decoded messages only");
+
+      expect(
+          lcn1.get<unsigned long>("csbk_pass") == 2 &&
+              lcn1.get<unsigned long>("csbk_fail") == 1,
+          "LCN 1 telemetry retains CSBK pass and failure evidence");
+
+      expect(
+          lcn2.get<int>("rxid") == 1 &&
+              lcn2.get<int>("lcn") == 2 &&
+              lcn2.get<long long>("frequency") == 452000000,
+          "LCN 2 telemetry retains rxid and configured frequency identity");
+
+      expect(
+          lcn2.get<double>("decoderate") == 0.5 &&
+              lcn2.get<unsigned long>("message_count") == 1 &&
+              lcn2.get<unsigned long>("valid_capplus") == 1,
+          "LCN 2 telemetry exposes decode rate and valid Capacity Plus evidence");
+
+      const std::string lcn2_rest =
+          lcn2.get<std::string>("current_rest");
+
+      expect(
+          lcn2_rest == "true" ||
+              lcn2_rest == "1",
+          "LSN 3 identifies LCN 2 as the current rest channel");
+
+      const std::string lcn1_rest =
+          lcn1.get<std::string>("current_rest");
+
+      const std::string lcn3_rest =
+          lcn3.get<std::string>("current_rest");
+
+      expect(
+          (lcn1_rest == "false" || lcn1_rest == "0") &&
+              (lcn3_rest == "false" || lcn3_rest == "0"),
+          "non-rest LCNs are not falsely marked as current rest");
+
+      expect(
+          lcn3.get<int>("lcn") == 3 &&
+              lcn3.get<long long>("frequency") == 453000000 &&
+              lcn3.get<double>("decoderate") == 0.0 &&
+              lcn3.get<unsigned long>("message_count") == 0,
+          "idle LCN remains represented with zero raw decode rate");
+    }
+  }
+
+  system.reset_dmr_monitor_rate_counters();
+
+  expect(
+      system.dmr_signaling_monitors[0].rate_message_count == 0 &&
+          system.dmr_signaling_monitors[0].rate_csbk_pass_count == 0 &&
+          system.dmr_signaling_monitors[0].rate_csbk_fail_count == 0 &&
+          system.dmr_signaling_monitors[0].rate_valid_capplus_count == 0 &&
+          system.dmr_signaling_monitors[1].rate_message_count == 0 &&
+          system.dmr_signaling_monitors[1].rate_valid_capplus_count == 0,
+      "per-LCN rate counters reset after each reporting interval");
 
   system.set_capacity_plus_multi_frequency(false);
   system.select_control_channel(453000000);

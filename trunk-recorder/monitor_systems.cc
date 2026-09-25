@@ -42,6 +42,68 @@ struct MultiSiteRescueAttempt {
 
 std::map<long, MultiSiteRescueAttempt> multisite_rescue_attempts;
 
+// OP25 DMR metadata:
+//   type low 16 bits = DMR message type
+//   arg1 low 32 bits = (rxid << 1) | slot
+//   arg1 bit 37      = CSBK CRC status present
+//   arg1 bit 38      = CSBK CRC passed
+//
+// Timeout messages are not successful decodes. A CRC-rejected CSBK remains
+// quality evidence but is excluded from the successful raw decode rate.
+void record_capplus_monitor_rate_message(
+    System_impl *system,
+    const gr::message::sptr &msg) {
+
+  if (!system ||
+      !msg ||
+      system->get_system_type() != "dmr" ||
+      !system->get_capacity_plus_multi_frequency()) {
+    return;
+  }
+
+  const int16_t message_type =
+      static_cast<int16_t>(
+          msg->type() & 0xffff);
+
+  if (message_type == -1) {
+    return;
+  }
+
+  const uint64_t packed_arg1 =
+      static_cast<uint64_t>(
+          msg->arg1());
+
+  const uint32_t legacy_arg1 =
+      static_cast<uint32_t>(
+          packed_arg1 & 0xffffffffULL);
+
+  const int rxid =
+      static_cast<int>(
+          legacy_arg1 >> 1);
+
+  const bool crc_present =
+      (packed_arg1 &
+       (1ULL << 37)) != 0;
+
+  const bool crc_pass =
+      !crc_present ||
+      (packed_arg1 &
+       (1ULL << 38)) != 0;
+
+  // M_DMR_SLOT_CSBK == 5.
+  const bool decoded =
+      !(message_type == 5 &&
+        crc_present &&
+        !crc_pass);
+
+  system->record_dmr_monitor_message(
+      rxid,
+      decoded,
+      message_type == 5 &&
+          crc_present,
+      crc_pass);
+}
+
 Call *find_call_by_num(std::vector<Call *> &calls, long call_num) {
   for (Call *call : calls) {
     if (call && call->get_call_num() == call_num) {
@@ -1464,6 +1526,7 @@ void check_message_count(float timeDiff, Config &config, gr::top_block_sptr &tb,
       }
     }
     sys->message_count = 0;
+    sys->reset_dmr_monitor_rate_counters();
   }
 }
 
@@ -1583,9 +1646,26 @@ int monitor_messages(Config &config, gr::top_block_sptr &tb, std::vector<Source 
           }
 
           if (system->get_system_type() == "dmr") {
-            trunk_messages = dmr_parser->parse_message(msg, system);
-            handle_message(trunk_messages, system, config, sources, calls, tb);
-            plugman_trunk_message(trunk_messages, system);
+            record_capplus_monitor_rate_message(
+                system,
+                msg);
+
+            trunk_messages =
+                dmr_parser->parse_message(
+                    msg,
+                    system);
+
+            handle_message(
+                trunk_messages,
+                system,
+                config,
+                sources,
+                calls,
+                tb);
+
+            plugman_trunk_message(
+                trunk_messages,
+                system);
           }
 
           if (msg->type() == -1) {

@@ -1,6 +1,8 @@
 #include "system_impl.h"
 #include "system.h"
 
+#include <cmath>
+
 System *System::make(int sys_num) {
   return (System *)new System_impl(sys_num);
 }
@@ -794,8 +796,98 @@ boost::property_tree::ptree System_impl::get_stats() {
 
 boost::property_tree::ptree System_impl::get_stats_current(float timeDiff) {
   boost::property_tree::ptree system_node;
+
   system_node.put("id", this->get_sys_num());
-  system_node.put("decoderate", this->message_count / timeDiff);
+  system_node.put(
+      "decoderate",
+      timeDiff > 0
+          ? this->message_count / timeDiff
+          : 0.0);
+
+  if (system_type == "dmr" &&
+      capacity_plus_multi_frequency) {
+
+    boost::property_tree::ptree monitors_node;
+
+    const int rest_lcn =
+        dmr_rest_lsn > 0
+            ? (((dmr_rest_lsn - 1) / 2) + 1)
+            : -1;
+
+    for (const DmrSignalingMonitor &monitor :
+         dmr_signaling_monitors) {
+
+      boost::property_tree::ptree monitor_node;
+
+      int monitor_lcn = -1;
+
+      for (const auto &entry : lcn_freq_table) {
+        if (std::llround(entry.second) ==
+            std::llround(monitor.receive_frequency)) {
+          monitor_lcn = entry.first;
+          break;
+        }
+      }
+
+      monitor_node.put(
+          "rxid",
+          monitor.rxid);
+
+      monitor_node.put(
+          "lcn",
+          monitor_lcn);
+
+      monitor_node.put(
+          "frequency",
+          static_cast<long long>(
+              std::llround(
+                  monitor.receive_frequency)));
+
+      monitor_node.put(
+          "decoderate",
+          timeDiff > 0
+              ? monitor.rate_message_count / timeDiff
+              : 0.0);
+
+      monitor_node.put(
+          "message_count",
+          monitor.rate_message_count);
+
+      monitor_node.put(
+          "csbk_pass",
+          monitor.rate_csbk_pass_count);
+
+      monitor_node.put(
+          "csbk_fail",
+          monitor.rate_csbk_fail_count);
+
+      monitor_node.put(
+          "valid_capplus",
+          monitor.rate_valid_capplus_count);
+
+      monitor_node.put(
+          "current_rest",
+          monitor_lcn > 0 &&
+          monitor_lcn == rest_lcn);
+
+      monitor_node.put(
+          "last_capplus_activity",
+          monitor.last_capplus_activity);
+
+      monitor_node.put(
+          "last_non_timeout_activity",
+          monitor.last_non_timeout_activity);
+
+      monitors_node.push_back(
+          std::make_pair(
+              "",
+              monitor_node));
+    }
+
+    system_node.add_child(
+        "capplus_monitors",
+        monitors_node);
+  }
 
   return system_node;
 }
@@ -1017,6 +1109,7 @@ void System_impl::mark_dmr_capplus_activity(int rxid) {
       return;
     }
     dmr_signaling_monitors[rxid].last_capplus_activity = now;
+    dmr_signaling_monitors[rxid].rate_valid_capplus_count++;
   }
   dmr_capplus_last_activity = now;
 
@@ -1045,6 +1138,54 @@ void System_impl::mark_dmr_capplus_non_timeout_activity(int rxid) {
   }
   if (dmr_capplus_probe_active) {
     dmr_capplus_probe_saw_non_timeout = true;
+  }
+}
+
+void System_impl::record_dmr_monitor_message(
+    int rxid,
+    bool decoded,
+    bool csbk_crc_present,
+    bool csbk_crc_pass) {
+
+  if (!capacity_plus_multi_frequency) {
+    return;
+  }
+
+  if (rxid < 0 ||
+      static_cast<size_t>(rxid) >=
+          dmr_signaling_monitors.size() ||
+      dmr_signaling_monitors[rxid].rxid != rxid) {
+    return;
+  }
+
+  DmrSignalingMonitor &monitor =
+      dmr_signaling_monitors[rxid];
+
+  if (decoded) {
+    monitor.rate_message_count++;
+  }
+
+  if (csbk_crc_present) {
+    if (csbk_crc_pass) {
+      monitor.rate_csbk_pass_count++;
+    } else {
+      monitor.rate_csbk_fail_count++;
+    }
+  }
+}
+
+void System_impl::reset_dmr_monitor_rate_counters() {
+  if (!capacity_plus_multi_frequency) {
+    return;
+  }
+
+  for (DmrSignalingMonitor &monitor :
+       dmr_signaling_monitors) {
+
+    monitor.rate_message_count = 0;
+    monitor.rate_csbk_pass_count = 0;
+    monitor.rate_csbk_fail_count = 0;
+    monitor.rate_valid_capplus_count = 0;
   }
 }
 

@@ -144,9 +144,18 @@ public:
     long long last_capplus_activity;
     long long last_non_timeout_activity;
 
+    // EastArkNet per-window telemetry. These counters are deliberately
+    // independent of the legacy aggregate System message_count.
+    unsigned long rate_message_count;
+    unsigned long rate_csbk_pass_count;
+    unsigned long rate_csbk_fail_count;
+    unsigned long rate_valid_capplus_count;
+
     DmrSignalingMonitor(int id, double frequency, Source *monitor_source)
         : rxid(id), receive_frequency(frequency), source(monitor_source),
-          last_capplus_activity(0), last_non_timeout_activity(0) {}
+          last_capplus_activity(0), last_non_timeout_activity(0),
+          rate_message_count(0), rate_csbk_pass_count(0),
+          rate_csbk_fail_count(0), rate_valid_capplus_count(0) {}
   };
 
   bool capacity_plus_multi_frequency;
@@ -382,6 +391,15 @@ public:
   bool resolve_dmr_monitor_frequency(int rxid, double &frequency) override;
   void mark_dmr_capplus_activity(int rxid = -1) override;
   void mark_dmr_capplus_non_timeout_activity(int rxid = -1) override;
+
+  void record_dmr_monitor_message(
+      int rxid,
+      bool decoded,
+      bool csbk_crc_present,
+      bool csbk_crc_pass);
+
+  void reset_dmr_monitor_rate_counters();
+
   long long get_dmr_capplus_last_activity() override;
   void set_dmr_rest_lcn(int lcn) override;
   int get_dmr_rest_lcn() override;
