@@ -10,6 +10,21 @@
 [![Discord](./docs/media/discord.jpg)](https://discord.gg/btJAhESnks) &nbsp;&nbsp;
 
 
+## EastArkNet maintenance
+
+The `customizations` branch documents this fork's current source
+customizations. The `production` branch and installed SDR executable
+must be evaluated independently before deployment or branch retirement.
+
+The production executable observed on December 13, 2026 is
+`/usr/local/bin/trunk-recorder`, using `/etc/trunk-recorder`.
+
+See [fork changes](FORK_CHANGES.md) and [maintenance backlog](TODO.md).
+
+Development cleanup must not restart recording, change receiver
+configuration or modify the installed production executable.
+GitHub Actions must remain disabled.
+
 ## Sponsors
 **Do you find Trunk Recorder and OpenMHz useful?** 
 Become a [Sponsor](https://github.com/sponsors/robotastic) to help support continued development and operation!
